@@ -278,9 +278,21 @@ public class PostgresConnection extends JdbcConnection {
      * @throws SQLException
      */
     public SlotState getReplicationSlotState(String slotName, String pluginName) throws SQLException {
+        return getReplicationSlotState(slotName, pluginName, database());
+    }
+
+    /**
+     * Returns the current state of the replication slot
+     * @param slotName the name of the slot
+     * @param pluginName the name of the plugin used for the desired slot
+     * @param slotDatabase the database the slot is recorded against in {@code pg_replication_slots}
+     * @return the {@link SlotState} or null, if no slot state is found
+     * @throws SQLException
+     */
+    public SlotState getReplicationSlotState(String slotName, String pluginName, String slotDatabase) throws SQLException {
         ServerInfo.ReplicationSlot slot;
         try {
-            slot = readReplicationSlotInfo(slotName, pluginName);
+            slot = readReplicationSlotInfo(slotName, pluginName, slotDatabase);
             if (slot.equals(ServerInfo.ReplicationSlot.INVALID)) {
                 return null;
             }
@@ -298,12 +310,12 @@ public class PostgresConnection extends JdbcConnection {
      * Fetches the state of a replication stage given a slot name and plugin name
      * @param slotName the name of the slot
      * @param pluginName the name of the plugin used for the desired slot
+     * @param database the database the slot is recorded against in {@code pg_replication_slots}
      * @return the {@link ServerInfo.ReplicationSlot} object or a {@link ServerInfo.ReplicationSlot#INVALID} if
      *         the slot is not valid
      * @throws SQLException is thrown by the underlying JDBC
      */
-    private ServerInfo.ReplicationSlot fetchReplicationSlotInfo(String slotName, String pluginName) throws SQLException {
-        final String database = database();
+    private ServerInfo.ReplicationSlot fetchReplicationSlotInfo(String slotName, String pluginName, String database) throws SQLException {
         final ServerInfo.ReplicationSlot slot = queryForSlot(slotName, database, pluginName,
                 rs -> {
                     if (rs.next()) {
@@ -342,11 +354,18 @@ public class PostgresConnection extends JdbcConnection {
      */
     @VisibleForTesting
     ServerInfo.ReplicationSlot readReplicationSlotInfo(String slotName, String pluginName) throws SQLException, InterruptedException {
-        final String database = database();
+        return readReplicationSlotInfo(slotName, pluginName, database());
+    }
+
+    /**
+     * Same as {@link #readReplicationSlotInfo(String, String)}, matching the slot against {@code database}
+     * instead of the connection's database.
+     */
+    ServerInfo.ReplicationSlot readReplicationSlotInfo(String slotName, String pluginName, String database) throws SQLException, InterruptedException {
         final Metronome metronome = Metronome.parker(PAUSE_BETWEEN_REPLICATION_SLOT_RETRIEVAL_ATTEMPTS, Clock.SYSTEM);
 
         for (int attempt = 1; attempt <= MAX_ATTEMPTS_FOR_OBTAINING_REPLICATION_SLOT; attempt++) {
-            final ServerInfo.ReplicationSlot slot = fetchReplicationSlotInfo(slotName, pluginName);
+            final ServerInfo.ReplicationSlot slot = fetchReplicationSlotInfo(slotName, pluginName, database);
             if (slot != null) {
                 LOGGER.info("Obtained valid replication slot {}", slot);
                 return slot;
@@ -364,9 +383,10 @@ public class PostgresConnection extends JdbcConnection {
     protected ServerInfo.ReplicationSlot queryForSlot(String slotName, String database, String pluginName,
                                                       ResultSetMapper<ServerInfo.ReplicationSlot> map)
             throws SQLException {
-        return prepareQueryAndMap("select * from pg_replication_slots where slot_name = ? and database = pg_catalog.current_database() and plugin = ?", statement -> {
+        return prepareQueryAndMap("select * from pg_replication_slots where slot_name = ? and database = ? and plugin = ?", statement -> {
             statement.setString(1, slotName);
-            statement.setString(2, pluginName);
+            statement.setString(2, database);
+            statement.setString(3, pluginName);
         }, map);
     }
 
@@ -867,7 +887,7 @@ public class PostgresConnection extends JdbcConnection {
         final String postgresPluginName = ((PostgresConnectorConfig) config).plugin().getPostgresPluginName();
 
         try {
-            SlotState slotState = getReplicationSlotState(slotName, postgresPluginName);
+            SlotState slotState = getReplicationSlotState(slotName, postgresPluginName, ((PostgresConnectorConfig) config).slotDatabaseName());
             if (slotState == null) {
                 return false;
             }

@@ -85,7 +85,7 @@ public class PostgresJdbcDriverTest {
             assertThat(streaming.queries).containsExactly("IDENTIFY_SYSTEM");
             assertThat(RecordingDriver.connections.stream().filter(c -> !c.replication).flatMap(c -> c.queries.stream()))
                     .anyMatch(query -> query.contains("pg_publication"))
-                    .anyMatch(query -> query.contains("pg_replication_slots") && query.contains("current_database()"));
+                    .anyMatch(query -> query.contains("pg_replication_slots") && query.contains("database = ?"));
         }
         assertThat(RecordingDriver.connections).allMatch(c -> c.closed);
     }

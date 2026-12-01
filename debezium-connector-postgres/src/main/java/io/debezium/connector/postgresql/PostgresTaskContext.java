@@ -93,7 +93,7 @@ public class PostgresTaskContext extends CdcSourceTaskContext {
     }
 
     private SlotState getCurrentSlotState(PostgresConnection connection) throws SQLException {
-        return connection.getReplicationSlotState(config().slotName(), config().plugin().getPostgresPluginName());
+        return connection.getReplicationSlotState(config().slotName(), config().plugin().getPostgresPluginName(), config().slotDatabaseName());
     }
 
     protected ReplicationConnection createReplicationConnection(PostgresConnection jdbcConnection) throws SQLException {
