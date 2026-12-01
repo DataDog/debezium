@@ -57,6 +57,7 @@ public class PostgresSlotDatabaseNameIT extends AbstractRecordsProducerTest {
         TestHelper.dropPublication();
         TestHelper.dropAllSchemas();
         TestHelper.execute(SETUP_TABLES);
+        TestHelper.createPublicationForAllTables();
         TestHelper.createDefaultReplicationSlot();
 
         JdbcConfiguration backend = TestHelper.defaultJdbcConfig();

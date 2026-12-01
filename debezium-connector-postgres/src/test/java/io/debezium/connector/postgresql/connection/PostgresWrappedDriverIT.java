@@ -23,7 +23,6 @@ import io.debezium.connector.postgresql.PostgresConnectorConfig;
 import io.debezium.connector.postgresql.PostgresValueConverter;
 import io.debezium.connector.postgresql.TestHelper;
 import io.debezium.connector.postgresql.spi.SlotState;
-import io.debezium.openlineage.DebeziumOpenLineageEmitter;
 
 public class PostgresWrappedDriverIT {
 
@@ -40,7 +39,6 @@ public class PostgresWrappedDriverIT {
                 .with(PostgresConnectorConfig.PUBLICATION_NAME, "wrapped_driver_test")
                 .with(PostgresConnectorConfig.MAX_RETRIES, 0)
                 .build());
-        DebeziumOpenLineageEmitter.init(config.getConfig().asMap(), "postgresql");
 
         try (PostgresConnection sql = new PostgresConnection(config.getJdbcConfig(),
                 registry -> PostgresValueConverter.of(config, java.nio.charset.StandardCharsets.UTF_8, registry),
