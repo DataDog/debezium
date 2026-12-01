@@ -3130,6 +3130,12 @@ endif::product[]
 
 Slot names must conform to link:https://www.postgresql.org/docs/current/static/warm-standby.html#STREAMING-REPLICATION-SLOTS-MANIPULATION[PostgreSQL replication slot naming rules], which state: _"Each replication slot has a name, which can contain lower-case letters, numbers, and the underscore character."_
 
+|[[postgresql-property-slot-database-name]]<<postgresql-property-slot-database-name, `+slot.database.name+`>>
+|The value of `database.dbname`
+|The database name that the replication slot is recorded against in the `database` column of `pg_replication_slots`. The connector uses it to look up the state of an existing slot.
+
+Set this property when the connector connects through a proxy that maps `database.dbname` to a physical database with a different name. All other uses of the database name, such as the `source.db` field, keep using `database.dbname`.
+
 |[[postgresql-property-slot-drop-on-stop]]<<postgresql-property-slot-drop-on-stop, `+slot.drop.on.stop+`>>
 |`false`
 |Whether or not to delete the logical replication slot when the connector stops in a graceful, expected way. The default behavior is that the replication slot remains configured for the connector when the connector stops. When the connector restarts, having the same replication slot enables the connector to start processing where it left off.

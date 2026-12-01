@@ -671,6 +671,16 @@ public class PostgresConnectorConfig extends RelationalDatabaseConnectorConfig {
             .withDescription("The name of the Postgres logical decoding slot created for streaming changes from a plugin. " +
                     "Defaults to 'debezium");
 
+    public static final Field SLOT_DATABASE_NAME = Field.create("slot.database.name")
+            .withDisplayName("Slot database")
+            .withType(Type.STRING)
+            .withGroup(Field.createGroupEntry(Field.Group.CONNECTION_ADVANCED_REPLICATION, 14))
+            .withWidth(Width.MEDIUM)
+            .withImportance(Importance.LOW)
+            .withDescription("The database name that the replication slot is recorded against in the 'database' column of 'pg_replication_slots'. " +
+                    "Set it when the connector connects through a proxy that maps '" + DATABASE_NAME.name() + "' to a different physical database. " +
+                    "Defaults to the value of '" + DATABASE_NAME.name() + "'.");
+
     public static final Field DROP_SLOT_ON_STOP = Field.create("slot.drop.on.stop")
             .withDisplayName("Drop slot on stop")
             .withType(Type.BOOLEAN)
@@ -1274,6 +1284,10 @@ public class PostgresConnectorConfig extends RelationalDatabaseConnectorConfig {
         return getConfig().getString(SLOT_NAME);
     }
 
+    public String slotDatabaseName() {
+        return getConfig().getString(SLOT_DATABASE_NAME, databaseName());
+    }
+
     protected boolean dropSlotOnStop() {
         return getConfig().getBoolean(DROP_SLOT_ON_STOP);
     }
@@ -1416,6 +1430,7 @@ public class PostgresConnectorConfig extends RelationalDatabaseConnectorConfig {
                     REPLICATION_CONNECTION_PROXY,
                     PLUGIN_NAME,
                     SLOT_NAME,
+                    SLOT_DATABASE_NAME,
                     PUBLICATION_NAME,
                     PUBLICATION_AUTOCREATE_MODE,
                     REPLICA_IDENTITY_AUTOSET_VALUES,
