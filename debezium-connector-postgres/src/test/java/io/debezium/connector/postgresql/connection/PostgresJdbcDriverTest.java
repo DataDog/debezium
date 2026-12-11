@@ -52,6 +52,40 @@ public class PostgresJdbcDriverTest {
     }
 
     @Test
+    public void shouldConnectWithConnectionDatabaseNameAndKeepDatabaseName() throws Exception {
+        JdbcConfiguration config = JdbcConfiguration.adapt(configuration().with(PostgresConnectorConfig.DATABASE_CONNECTION_NAME, "tenant_alias")
+                .build().subset("database.", true));
+        try (PostgresConnection connection = new PostgresConnection(config, PostgresConnection.CONNECTION_GENERAL)) {
+            connection.connection();
+            RecordedConnection recorded = RecordingDriver.connections.get(0);
+            assertThat(recorded.url).isEqualTo("jdbc:wrapped://localhost:5432/tenant_alias");
+            assertThat(recorded.properties).doesNotContainKey("connection.dbname");
+            assertThat(connection.database()).isEqualTo("tenant");
+        }
+    }
+
+    @Test
+    public void shouldConnectWithDatabaseNameWhenConnectionDatabaseNameIsUnset() throws Exception {
+        JdbcConfiguration config = JdbcConfiguration.adapt(configuration().build().subset("database.", true));
+        try (Connection ignored = PostgresConnection.FACTORY.connect(config)) {
+            assertThat(RecordingDriver.connections.get(0).url).isEqualTo("jdbc:wrapped://localhost:5432/tenant");
+        }
+    }
+
+    @Test
+    public void shouldOpenReplicationConnectionWithConnectionDatabaseName() throws Exception {
+        PostgresConnectorConfig config = new PostgresConnectorConfig(proxyConfiguration()
+                .with(PostgresConnectorConfig.DATABASE_CONNECTION_NAME, "tenant_alias").build());
+        try (PostgresConnection sql = new PostgresConnection(config.getJdbcConfig(), PostgresConnection.CONNECTION_GENERAL);
+                PostgresReplicationConnection replication = replication(config, sql)) {
+            replication.initConnection();
+            assertThat(RecordingDriver.connections).isNotEmpty()
+                    .allMatch(c -> c.url.equals("jdbc:wrapped://localhost:5432/tenant_alias"))
+                    .anyMatch(c -> c.replication);
+        }
+    }
+
+    @Test
     public void shouldRejectDriverThatDoesNotAcceptUrl() {
         JdbcConfiguration config = JdbcConfiguration.adapt(configuration().with(PostgresConnectorConfig.JDBC_URL, "jdbc:other:tenant")
                 .build().subset("database.", true));
@@ -85,7 +119,7 @@ public class PostgresJdbcDriverTest {
             assertThat(streaming.queries).containsExactly("IDENTIFY_SYSTEM");
             assertThat(RecordingDriver.connections.stream().filter(c -> !c.replication).flatMap(c -> c.queries.stream()))
                     .anyMatch(query -> query.contains("pg_publication"))
-                    .anyMatch(query -> query.contains("pg_replication_slots") && query.contains("database = ?"));
+                    .anyMatch(query -> query.contains("pg_replication_slots") && query.contains("current_database()"));
         }
         assertThat(RecordingDriver.connections).allMatch(c -> c.closed);
     }

@@ -3130,12 +3130,6 @@ endif::product[]
 
 Slot names must conform to link:https://www.postgresql.org/docs/current/static/warm-standby.html#STREAMING-REPLICATION-SLOTS-MANIPULATION[PostgreSQL replication slot naming rules], which state: _"Each replication slot has a name, which can contain lower-case letters, numbers, and the underscore character."_
 
-|[[postgresql-property-slot-database-name]]<<postgresql-property-slot-database-name, `+slot.database.name+`>>
-|The value of `database.dbname`
-|The database name that the replication slot is recorded against in the `database` column of `pg_replication_slots`. The connector uses it to look up the state of an existing slot.
-
-Set this property when the connector connects through a proxy that maps `database.dbname` to a physical database with a different name. All other uses of the database name, such as the `source.db` field, keep using `database.dbname`.
-
 |[[postgresql-property-slot-drop-on-stop]]<<postgresql-property-slot-drop-on-stop, `+slot.drop.on.stop+`>>
 |`false`
 |Whether or not to delete the logical replication slot when the connector stops in a graceful, expected way. The default behavior is that the replication slot remains configured for the connector when the connector stops. When the connector restarts, having the same replication slot enables the connector to start processing where it left off.
@@ -3191,6 +3185,12 @@ The connector substitutes `${hostname}`, `${port}`, and `${dbname}` from the dat
 Continue to provide the required `database.hostname`, `database.user`, and `database.dbname` settings.
 Pass credentials and driver options through properties rather than embedding secrets in this URL, which can appear in logs.
 The driver must honor connection-specific properties, especially `replication=database` and `preferQueryMode=simple`, without sharing a physical connection between SQL and replication traffic.
+
+|[[postgresql-property-database-connection-dbname]]<<postgresql-property-database-connection-dbname, `+database.connection.dbname+`>>
+|The value of `database.dbname`
+|The database name that the connector sends when it opens SQL and replication connections. It replaces the `${dbname}` placeholder of the JDBC URL.
+
+Set this property when the connector connects through a proxy that routes this name to the physical database named by `database.dbname`. All other uses of the database name, such as replication slot lookups and the `source.db` field, keep using `database.dbname`.
 
 |[[postgresql-property-replication-connection-proxy]]<<postgresql-property-replication-connection-proxy, `+replication.connection.proxy+`>>
 |`false`

@@ -638,6 +638,17 @@ public class PostgresConnectorConfig extends RelationalDatabaseConnectorConfig {
             .withImportance(Importance.LOW)
             .withDescription("Optional JDBC URL or URL pattern for the configured driver. Supports ${hostname}, ${port}, and ${dbname} placeholders.");
 
+    public static final Field DATABASE_CONNECTION_NAME = Field.create("database.connection.dbname")
+            .withDisplayName("Connection database name")
+            .withType(Type.STRING)
+            .withGroup(Field.createGroupEntry(Field.Group.CONNECTION_ADVANCED, 4))
+            .withWidth(Width.MEDIUM)
+            .withImportance(Importance.LOW)
+            .withDescription("The database name sent when opening SQL and replication connections, replacing the ${dbname} URL placeholder. "
+                    + "Set it when connecting through a proxy that routes this name to the physical database named by '" + DATABASE_NAME.name() + "'. "
+                    + "Every other use of the database name, such as replication slot lookups and the 'source.db' field, keeps using '"
+                    + DATABASE_NAME.name() + "'. Defaults to the value of '" + DATABASE_NAME.name() + "'.");
+
     public static final Field REPLICATION_CONNECTION_PROXY = Field.create("replication.connection.proxy")
             .withDisplayName("Replication through a restricted proxy")
             .withType(Type.BOOLEAN)
@@ -670,16 +681,6 @@ public class PostgresConnectorConfig extends RelationalDatabaseConnectorConfig {
             .withValidation(PostgresConnectorConfig::validateReplicationSlotName)
             .withDescription("The name of the Postgres logical decoding slot created for streaming changes from a plugin. " +
                     "Defaults to 'debezium");
-
-    public static final Field SLOT_DATABASE_NAME = Field.create("slot.database.name")
-            .withDisplayName("Slot database")
-            .withType(Type.STRING)
-            .withGroup(Field.createGroupEntry(Field.Group.CONNECTION_ADVANCED_REPLICATION, 14))
-            .withWidth(Width.MEDIUM)
-            .withImportance(Importance.LOW)
-            .withDescription("The database name that the replication slot is recorded against in the 'database' column of 'pg_replication_slots'. " +
-                    "Set it when the connector connects through a proxy that maps '" + DATABASE_NAME.name() + "' to a different physical database. " +
-                    "Defaults to the value of '" + DATABASE_NAME.name() + "'.");
 
     public static final Field DROP_SLOT_ON_STOP = Field.create("slot.drop.on.stop")
             .withDisplayName("Drop slot on stop")
@@ -1284,10 +1285,6 @@ public class PostgresConnectorConfig extends RelationalDatabaseConnectorConfig {
         return getConfig().getString(SLOT_NAME);
     }
 
-    public String slotDatabaseName() {
-        return getConfig().getString(SLOT_DATABASE_NAME, databaseName());
-    }
-
     protected boolean dropSlotOnStop() {
         return getConfig().getBoolean(DROP_SLOT_ON_STOP);
     }
@@ -1427,10 +1424,10 @@ public class PostgresConnectorConfig extends RelationalDatabaseConnectorConfig {
                     QUERY_TIMEOUT_MS,
                     JDBC_DRIVER,
                     JDBC_URL,
+                    DATABASE_CONNECTION_NAME,
                     REPLICATION_CONNECTION_PROXY,
                     PLUGIN_NAME,
                     SLOT_NAME,
-                    SLOT_DATABASE_NAME,
                     PUBLICATION_NAME,
                     PUBLICATION_AUTOCREATE_MODE,
                     REPLICA_IDENTITY_AUTOSET_VALUES,

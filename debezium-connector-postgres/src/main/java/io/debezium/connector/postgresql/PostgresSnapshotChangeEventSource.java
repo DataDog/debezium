@@ -196,7 +196,7 @@ public class PostgresSnapshotChangeEventSource extends RelationalSnapshotChangeE
         else if (!snapshotterService.getSnapshotter().shouldStreamEventsStartingFromSnapshot() && startingSlotInfo != null) {
             // Allow streaming to resume from where streaming stopped last rather than where the current snapshot starts.
             SlotState currentSlotState = jdbcConnection.getReplicationSlotState(connectorConfig.slotName(),
-                    connectorConfig.plugin().getPostgresPluginName(), connectorConfig.slotDatabaseName());
+                    connectorConfig.plugin().getPostgresPluginName());
             return currentSlotState.slotLastFlushedLsn();
         }
 

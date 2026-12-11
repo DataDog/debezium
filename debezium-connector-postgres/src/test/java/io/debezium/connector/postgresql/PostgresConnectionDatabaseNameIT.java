@@ -23,11 +23,10 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.kafka.connect.data.Struct;
 import org.apache.kafka.connect.source.SourceRecord;
-import org.awaitility.Awaitility;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -37,13 +36,13 @@ import io.debezium.connector.postgresql.PostgresConnectorConfig.SnapshotMode;
 import io.debezium.jdbc.JdbcConfiguration;
 
 /**
- * Verifies that the connector finds a pre-provisioned replication slot when it connects through a proxy that
- * maps {@code database.dbname} to a physical database with a different name, as pg-proxy does for OrgStore
- * multitenant databases.
+ * Verifies that the connector connects with {@code database.connection.dbname} through a proxy that routes it to
+ * the physical database named by {@code database.dbname}, as pg-proxy does for OrgStore multitenant databases,
+ * while slot lookups and emitted events keep using {@code database.dbname}.
  */
-public class PostgresSlotDatabaseNameIT extends AbstractRecordsProducerTest {
+public class PostgresConnectionDatabaseNameIT extends AbstractRecordsProducerTest {
 
-    private static final String LOGICAL_DATABASE = "logical_postgres";
+    private static final String CONNECTION_DATABASE = "logical_postgres";
     private static final String PHYSICAL_DATABASE = TestHelper.TEST_DATABASE;
     private static final String SETUP_TABLES = "DROP SCHEMA IF EXISTS s1 CASCADE;"
             + "CREATE SCHEMA s1;"
@@ -60,7 +59,7 @@ public class PostgresSlotDatabaseNameIT extends AbstractRecordsProducerTest {
         TestHelper.createDefaultReplicationSlot();
 
         JdbcConfiguration backend = TestHelper.defaultJdbcConfig();
-        proxy = new DatabaseRenamingProxy(backend.getHostname(), backend.getPort(), LOGICAL_DATABASE, PHYSICAL_DATABASE);
+        proxy = new DatabaseRenamingProxy(backend.getHostname(), backend.getPort(), CONNECTION_DATABASE, PHYSICAL_DATABASE);
         initializeConnectorTestFramework();
     }
 
@@ -75,10 +74,8 @@ public class PostgresSlotDatabaseNameIT extends AbstractRecordsProducerTest {
     }
 
     @Test
-    public void shouldStreamFromExistingSlotRecordedAgainstPhysicalDatabase() throws Exception {
-        start(PostgresConnector.class, proxiedConfig()
-                .with(PostgresConnectorConfig.SLOT_DATABASE_NAME, PHYSICAL_DATABASE)
-                .build());
+    public void shouldConnectWithConnectionDatabaseNameAndStreamFromExistingSlot() throws Exception {
+        start(PostgresConnector.class, proxiedConfig().build());
         assertConnectorIsRunning();
         waitForStreamingRunning("postgres", TestHelper.TEST_SERVER);
 
@@ -87,31 +84,25 @@ public class PostgresSlotDatabaseNameIT extends AbstractRecordsProducerTest {
         List<SourceRecord> records = consumeRecordsByTopic(1).recordsForTopic(TestHelper.topicName("s1.a"));
         assertThat(records).hasSize(1);
         Struct source = ((Struct) records.get(0).value()).getStruct("source");
-        assertThat(source.getString("db")).isEqualTo(LOGICAL_DATABASE);
+        assertThat(source.getString("db")).isEqualTo(PHYSICAL_DATABASE);
         assertThat(proxy.queries()).noneMatch(DatabaseRenamingProxy::createsSlot);
-    }
-
-    @Test
-    public void shouldMatchSlotAgainstDatabaseNameWhenSlotDatabaseNameIsUnset() {
-        start(PostgresConnector.class, proxiedConfig().build());
-
-        Awaitility.await()
-                .atMost(TestHelper.waitTimeForRecords() * 30L, TimeUnit.SECONDS)
-                .until(() -> proxy.queries().stream().anyMatch(DatabaseRenamingProxy::createsSlot));
+        assertThat(proxy.startupDatabases()).isNotEmpty().containsOnly(CONNECTION_DATABASE);
+        assertThat(proxy.replicationStartups()).isPositive();
     }
 
     private Configuration.Builder proxiedConfig() {
         return TestHelper.defaultConfig()
                 .with(PostgresConnectorConfig.HOSTNAME, InetAddress.getLoopbackAddress().getHostAddress())
                 .with(PostgresConnectorConfig.PORT, proxy.port())
-                .with(PostgresConnectorConfig.DATABASE_NAME, LOGICAL_DATABASE)
+                .with(PostgresConnectorConfig.DATABASE_NAME, PHYSICAL_DATABASE)
+                .with(PostgresConnectorConfig.DATABASE_CONNECTION_NAME, CONNECTION_DATABASE)
                 .with(PostgresConnectorConfig.SNAPSHOT_MODE, SnapshotMode.NO_DATA)
                 .with(PostgresConnectorConfig.DROP_SLOT_ON_STOP, false);
     }
 
     /**
      * Minimal PostgreSQL wire-protocol proxy. It rewrites the {@code database} startup parameter from a logical name
-     * to a physical one and records the SQL sent by clients, then relays both directions unchanged.
+     * to a physical one and records the startup databases and SQL sent by clients, then relays both directions unchanged.
      */
     static final class DatabaseRenamingProxy implements AutoCloseable {
 
@@ -127,6 +118,8 @@ public class PostgresSlotDatabaseNameIT extends AbstractRecordsProducerTest {
         private final ExecutorService executor = Executors.newCachedThreadPool();
         private final List<Socket> sockets = new CopyOnWriteArrayList<>();
         private final List<String> queries = new CopyOnWriteArrayList<>();
+        private final List<String> startupDatabases = new CopyOnWriteArrayList<>();
+        private final AtomicInteger replicationStartups = new AtomicInteger();
 
         DatabaseRenamingProxy(String backendHost, int backendPort, String logicalDatabase, String physicalDatabase) throws IOException {
             this.backendHost = backendHost;
@@ -143,6 +136,14 @@ public class PostgresSlotDatabaseNameIT extends AbstractRecordsProducerTest {
 
         List<String> queries() {
             return queries;
+        }
+
+        List<String> startupDatabases() {
+            return startupDatabases;
+        }
+
+        int replicationStartups() {
+            return replicationStartups.get();
         }
 
         static boolean createsSlot(String query) {
@@ -213,8 +214,14 @@ public class PostgresSlotDatabaseNameIT extends AbstractRecordsProducerTest {
             for (int i = 0; i + 1 < parts.size(); i += 2) {
                 String key = parts.get(i);
                 String value = parts.get(i + 1);
-                if (key.equals("database") && value.equals(logicalDatabase)) {
-                    value = physicalDatabase;
+                if (key.equals("database")) {
+                    startupDatabases.add(value);
+                    if (value.equals(logicalDatabase)) {
+                        value = physicalDatabase;
+                    }
+                }
+                else if (key.equals("replication") && value.equals("database")) {
+                    replicationStartups.incrementAndGet();
                 }
                 out.writeBytes(key.getBytes(UTF_8));
                 out.write(0);

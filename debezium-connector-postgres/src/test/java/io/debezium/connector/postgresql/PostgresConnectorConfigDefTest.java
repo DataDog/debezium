@@ -53,24 +53,4 @@ public class PostgresConnectorConfigDefTest extends ConfigDefinitionMetadataTest
 
         assertThat((problemCount == 0)).isTrue();
     }
-
-    @Test
-    public void shouldDefaultSlotDatabaseNameToDatabaseName() {
-        PostgresConnectorConfig config = new PostgresConnectorConfig(TestHelper.defaultConfig()
-                .with(PostgresConnectorConfig.DATABASE_NAME, "logical_db")
-                .build());
-
-        assertThat(config.slotDatabaseName()).isEqualTo("logical_db");
-    }
-
-    @Test
-    public void shouldUseConfiguredSlotDatabaseName() {
-        PostgresConnectorConfig config = new PostgresConnectorConfig(TestHelper.defaultConfig()
-                .with(PostgresConnectorConfig.DATABASE_NAME, "logical_db")
-                .with(PostgresConnectorConfig.SLOT_DATABASE_NAME, "physical_db")
-                .build());
-
-        assertThat(config.slotDatabaseName()).isEqualTo("physical_db");
-        assertThat(config.databaseName()).isEqualTo("logical_db");
-    }
 }
