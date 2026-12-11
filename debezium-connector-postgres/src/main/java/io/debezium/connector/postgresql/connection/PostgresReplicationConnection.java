@@ -144,7 +144,7 @@ public class PostgresReplicationConnection extends JdbcConnection implements Rep
 
     private ServerInfo.ReplicationSlot getSlotInfo() throws SQLException, InterruptedException {
         try (PostgresConnection connection = new PostgresConnection(connectorConfig.getJdbcConfig(), PostgresConnection.CONNECTION_SLOT_INFO)) {
-            return connection.readReplicationSlotInfo(slotName, plugin.getPostgresPluginName(), connectorConfig.slotDatabaseName());
+            return connection.readReplicationSlotInfo(slotName, plugin.getPostgresPluginName());
         }
     }
 

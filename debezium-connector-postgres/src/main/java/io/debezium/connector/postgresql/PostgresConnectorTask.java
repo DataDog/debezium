@@ -291,8 +291,7 @@ public class PostgresConnectorTask extends BaseSourceTask<PostgresPartition, Pos
             if (LOGGER.isInfoEnabled()) {
                 LOGGER.info(jdbcConnection.serverInfo().toString());
             }
-            slotInfo = jdbcConnection.getReplicationSlotState(connectorConfig.slotName(), connectorConfig.plugin().getPostgresPluginName(),
-                    connectorConfig.slotDatabaseName());
+            slotInfo = jdbcConnection.getReplicationSlotState(connectorConfig.slotName(), connectorConfig.plugin().getPostgresPluginName());
         }
         catch (SQLException e) {
             if (connectorConfig.isReplicationConnectionProxy()) {
