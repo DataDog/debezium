@@ -993,6 +993,60 @@ public class PostgresConnectorConfig extends RelationalDatabaseConnectorConfig {
             .withDescription("Enable or disable TCP keep-alive probe to avoid dropping TCP connection")
             .withValidation(Field::isBoolean);
 
+    public static final Field STREAM_WATCHDOG_ENABLED = Field.create("datadog.stream.watchdog.enabled")
+            .withDisplayName("Replication stream watchdog enabled")
+            .withType(Type.BOOLEAN)
+            .withGroup(Field.createGroupEntry(Field.Group.CONNECTION_ADVANCED_REPLICATION, 30))
+            .withDefault(false)
+            .withWidth(Width.SHORT)
+            .withImportance(Importance.LOW)
+            .withDescription("When enabled, a separate connection periodically checks that the replication slot is still active while streaming. "
+                    + "If the slot is reported inactive for a number of consecutive checks, the replication and streaming connections are aborted "
+                    + "so the task fails fast instead of waiting for the kernel to give up on a dead socket.")
+            .withValidation(Field::isBoolean);
+
+    public static final Field STREAM_WATCHDOG_CHECK_INTERVAL_MS = Field.create("datadog.stream.watchdog.check.interval.ms")
+            .withDisplayName("Replication stream watchdog check interval (ms)")
+            .withType(Type.LONG)
+            .withGroup(Field.createGroupEntry(Field.Group.CONNECTION_ADVANCED_REPLICATION, 31))
+            .withDefault(15_000L)
+            .withWidth(Width.SHORT)
+            .withImportance(Importance.LOW)
+            .withDescription("Interval between replication slot checks performed by the stream watchdog.")
+            .withValidation(Field::isPositiveLong);
+
+    public static final Field STREAM_WATCHDOG_INACTIVE_CHECKS = Field.create("datadog.stream.watchdog.inactive.checks")
+            .withDisplayName("Replication stream watchdog consecutive inactive checks")
+            .withType(Type.INT)
+            .withGroup(Field.createGroupEntry(Field.Group.CONNECTION_ADVANCED_REPLICATION, 32))
+            .withDefault(2)
+            .withWidth(Width.SHORT)
+            .withImportance(Importance.LOW)
+            .withDescription("Number of consecutive checks reporting the replication slot as inactive (or missing) before the watchdog aborts the stream.")
+            .withValidation(Field::isPositiveInteger);
+
+    public static final Field STREAM_WATCHDOG_QUERY_TIMEOUT_MS = Field.create("datadog.stream.watchdog.query.timeout.ms")
+            .withDisplayName("Replication stream watchdog query timeout (ms)")
+            .withType(Type.LONG)
+            .withGroup(Field.createGroupEntry(Field.Group.CONNECTION_ADVANCED_REPLICATION, 33))
+            .withDefault(10_000L)
+            .withWidth(Width.SHORT)
+            .withImportance(Importance.LOW)
+            .withDescription("Connect and socket timeout of the watchdog's own connection. Failures of this connection are not treated as evidence of a dead stream.")
+            .withValidation(Field::isPositiveLong);
+
+    public static final Field STREAM_WATCHDOG_JDBC_NETWORK_TIMEOUT_MS = Field.create("datadog.stream.watchdog.jdbc.network.timeout.ms")
+            .withDisplayName("Streaming JDBC network timeout (ms)")
+            .withType(Type.LONG)
+            .withGroup(Field.createGroupEntry(Field.Group.CONNECTION_ADVANCED_REPLICATION, 34))
+            .withDefault(300_000L)
+            .withWidth(Width.SHORT)
+            .withImportance(Importance.LOW)
+            .withDescription("When the watchdog is enabled, network timeout applied to the regular JDBC connection and to the heartbeat connection "
+                    + "while streaming, so a statement waiting on a dead socket fails instead of blocking the streaming loop. "
+                    + "Must be larger than the slowest expected incremental snapshot chunk query. 0 disables it.")
+            .withValidation(Field::isNonNegativeLong);
+
     public static final Field INCLUDE_UNKNOWN_DATATYPES = Field.create("include.unknown.datatypes")
             .withDisplayName("Include unknown datatypes")
             .withType(Type.BOOLEAN)
@@ -1125,6 +1179,26 @@ public class PostgresConnectorConfig extends RelationalDatabaseConnectorConfig {
 
     public String slotName() {
         return getConfig().getString(SLOT_NAME);
+    }
+
+    public boolean streamWatchdogEnabled() {
+        return getConfig().getBoolean(STREAM_WATCHDOG_ENABLED);
+    }
+
+    public Duration streamWatchdogCheckInterval() {
+        return Duration.ofMillis(getConfig().getLong(STREAM_WATCHDOG_CHECK_INTERVAL_MS));
+    }
+
+    public int streamWatchdogInactiveChecks() {
+        return getConfig().getInteger(STREAM_WATCHDOG_INACTIVE_CHECKS);
+    }
+
+    public Duration streamWatchdogQueryTimeout() {
+        return Duration.ofMillis(getConfig().getLong(STREAM_WATCHDOG_QUERY_TIMEOUT_MS));
+    }
+
+    public Duration streamWatchdogJdbcNetworkTimeout() {
+        return Duration.ofMillis(getConfig().getLong(STREAM_WATCHDOG_JDBC_NETWORK_TIMEOUT_MS));
     }
 
     protected boolean dropSlotOnStop() {
@@ -1273,7 +1347,12 @@ public class PostgresConnectorConfig extends RelationalDatabaseConnectorConfig {
                     XMIN_FETCH_INTERVAL,
                     // Use this connector's implementation rather than common connector's flavor
                     SKIPPED_OPERATIONS,
-                    SHOULD_FLUSH_LSN_IN_SOURCE_DB)
+                    SHOULD_FLUSH_LSN_IN_SOURCE_DB,
+                    STREAM_WATCHDOG_ENABLED,
+                    STREAM_WATCHDOG_CHECK_INTERVAL_MS,
+                    STREAM_WATCHDOG_INACTIVE_CHECKS,
+                    STREAM_WATCHDOG_QUERY_TIMEOUT_MS,
+                    STREAM_WATCHDOG_JDBC_NETWORK_TIMEOUT_MS)
             .events(
                     INCLUDE_UNKNOWN_DATATYPES,
                     SOURCE_INFO_STRUCT_MAKER)

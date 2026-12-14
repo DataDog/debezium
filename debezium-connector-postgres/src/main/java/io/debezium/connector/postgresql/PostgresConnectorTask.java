@@ -36,6 +36,7 @@ import io.debezium.connector.postgresql.spi.SlotCreationResult;
 import io.debezium.connector.postgresql.spi.SlotState;
 import io.debezium.document.DocumentReader;
 import io.debezium.jdbc.DefaultMainConnectionProvidingConnectionFactory;
+import io.debezium.jdbc.JdbcConfiguration;
 import io.debezium.jdbc.MainConnectionProvidingConnectionFactory;
 import io.debezium.pipeline.ChangeEventSourceCoordinator;
 import io.debezium.pipeline.DataChangeEvent;
@@ -198,7 +199,7 @@ public class PostgresConnectorTask extends BaseSourceTask<PostgresPartition, Pos
                     connectorConfig.createHeartbeat(
                             topicNamingStrategy,
                             schemaNameAdjuster,
-                            () -> new PostgresConnection(connectorConfig.getJdbcConfig(), PostgresConnection.CONNECTION_GENERAL),
+                            () -> new PostgresConnection(heartbeatJdbcConfig(connectorConfig), PostgresConnection.CONNECTION_GENERAL),
                             exception -> {
                                 String sqlErrorId = exception.getSQLState();
                                 switch (sqlErrorId) {
@@ -279,6 +280,17 @@ public class PostgresConnectorTask extends BaseSourceTask<PostgresPartition, Pos
             }
         }
         return slotCreatedInfo;
+    }
+
+    private static JdbcConfiguration heartbeatJdbcConfig(PostgresConnectorConfig connectorConfig) {
+        final Duration networkTimeout = connectorConfig.streamWatchdogJdbcNetworkTimeout();
+        if (!connectorConfig.streamWatchdogEnabled() || networkTimeout.isZero()) {
+            return connectorConfig.getJdbcConfig();
+        }
+        // pgjdbc expects socketTimeout in seconds
+        return JdbcConfiguration.adapt(connectorConfig.getJdbcConfig().edit()
+                .with("socketTimeout", String.valueOf(Math.max(1, networkTimeout.toSeconds())))
+                .build());
     }
 
     private SlotState getSlotState(PostgresConnectorConfig connectorConfig) {

@@ -5,7 +5,11 @@
  */
 package io.debezium.connector.postgresql;
 
+import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalLong;
@@ -26,6 +30,7 @@ import io.debezium.connector.postgresql.connection.ReplicationMessage.Operation;
 import io.debezium.connector.postgresql.connection.ReplicationStream;
 import io.debezium.connector.postgresql.connection.WalPositionLocator;
 import io.debezium.heartbeat.Heartbeat;
+import io.debezium.jdbc.JdbcConnection;
 import io.debezium.pipeline.ErrorHandler;
 import io.debezium.pipeline.source.spi.StreamingChangeEventSource;
 import io.debezium.relational.TableId;
@@ -81,6 +86,8 @@ public class PostgresStreamingChangeEventSource implements StreamingChangeEventS
     private long numberOfEventsSinceLastEventSentOrWalGrowingWarning = 0;
     private Lsn lastCompletelyProcessedLsn;
     private PostgresOffsetContext effectiveOffset;
+    private volatile ReplicationStreamWatchdog watchdog;
+    private Connection streamingJdbcWithNetworkTimeout;
 
     public PostgresStreamingChangeEventSource(PostgresConnectorConfig connectorConfig, SnapshotterService snapshotterService,
                                               PostgresConnection connection, PostgresEventDispatcher<TableId> dispatcher, ErrorHandler errorHandler, Clock clock,
@@ -176,12 +183,20 @@ public class PostgresStreamingChangeEventSource implements StreamingChangeEventS
                 stream = this.replicationStream.get();
                 stream.startKeepAlive(Threads.newSingleThreadExecutor(PostgresConnector.class, connectorConfig.getLogicalName(), KEEP_ALIVE_THREAD_NAME));
             }
+            startWatchdogIfEnabled();
             processMessages(context, partition, this.effectiveOffset, stream);
         }
         catch (Throwable e) {
-            errorHandler.setProducerThrowable(e);
+            final ReplicationStreamWatchdog tripped = watchdog;
+            if (tripped != null && tripped.hasTripped()) {
+                errorHandler.setProducerThrowable(new DebeziumException(tripped.tripReason(), e));
+            }
+            else {
+                errorHandler.setProducerThrowable(e);
+            }
         }
         finally {
+            stopWatchdog();
             if (replicationConnection != null) {
                 LOGGER.debug("stopping streaming...");
                 // stop the keep alive thread, this also shuts down the
@@ -207,12 +222,54 @@ public class PostgresStreamingChangeEventSource implements StreamingChangeEventS
         }
     }
 
+    private void startWatchdogIfEnabled() throws SQLException {
+        if (!connectorConfig.streamWatchdogEnabled()) {
+            return;
+        }
+        final List<ReplicationStreamWatchdog.Abortable> targets = new ArrayList<>();
+        if (replicationConnection instanceof JdbcConnection) {
+            targets.add(ReplicationStreamWatchdog.abortable(((JdbcConnection) replicationConnection).connection(false)));
+        }
+        final Connection jdbc = connection.connection();
+        targets.add(ReplicationStreamWatchdog.abortable(jdbc));
+
+        final Duration networkTimeout = connectorConfig.streamWatchdogJdbcNetworkTimeout();
+        if (!networkTimeout.isZero()) {
+            jdbc.setNetworkTimeout(Runnable::run, (int) networkTimeout.toMillis());
+            streamingJdbcWithNetworkTimeout = jdbc;
+        }
+        watchdog = ReplicationStreamWatchdog.start(connectorConfig, targets);
+    }
+
+    private void stopWatchdog() {
+        if (watchdog != null) {
+            watchdog.close();
+            watchdog = null;
+        }
+        if (streamingJdbcWithNetworkTimeout != null) {
+            try {
+                if (!streamingJdbcWithNetworkTimeout.isClosed()) {
+                    streamingJdbcWithNetworkTimeout.setNetworkTimeout(Runnable::run, 0);
+                }
+            }
+            catch (SQLException e) {
+                LOGGER.debug("Could not reset the network timeout of the streaming JDBC connection", e);
+            }
+            streamingJdbcWithNetworkTimeout = null;
+        }
+    }
+
     private void processMessages(ChangeEventSourceContext context, PostgresPartition partition, PostgresOffsetContext offsetContext, final ReplicationStream stream)
             throws SQLException, InterruptedException {
         LOGGER.info("Processing messages");
         int noMessageIterations = 0;
         while (context.isRunning() && (offsetContext.getStreamingStoppingLsn() == null ||
                 (lastCompletelyProcessedLsn.compareTo(offsetContext.getStreamingStoppingLsn()) < 0))) {
+
+            final ReplicationStreamWatchdog currentWatchdog = watchdog;
+            if (currentWatchdog != null && currentWatchdog.hasTripped()) {
+                throw new DebeziumException(currentWatchdog.tripReason());
+            }
 
             boolean receivedMessage = stream.readPending(message -> processReplicationMessages(partition, offsetContext, stream, message));
 
