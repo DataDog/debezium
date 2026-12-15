@@ -83,9 +83,21 @@ public class PostgresConnection extends JdbcConnection {
 
     private static final String URL_PATTERN = "jdbc:postgresql://${" + JdbcConfiguration.HOSTNAME + "}:${"
             + JdbcConfiguration.PORT + "}/${" + JdbcConfiguration.DATABASE + "}";
-    protected static final ConnectionFactory FACTORY = JdbcConnection.patternBasedFactory(URL_PATTERN,
+    private static final String CONNECTION_DATABASE = "connection.dbname";
+    private static final ConnectionFactory PATTERN_FACTORY = JdbcConnection.patternBasedFactory(URL_PATTERN,
             org.postgresql.Driver.class.getName(),
             PostgresConnection.class.getClassLoader(), JdbcConfiguration.PORT.withDefault(PostgresConnectorConfig.PORT.defaultValueAsString()));
+    // Only the driver sees the connection database name, so database() stays the physical database
+    protected static final ConnectionFactory FACTORY = config -> {
+        String connectionDatabase = config.getString(CONNECTION_DATABASE);
+        if (connectionDatabase == null) {
+            return PATTERN_FACTORY.connect(config);
+        }
+        return PATTERN_FACTORY.connect(JdbcConfiguration.adapt(config.edit()
+                .without(CONNECTION_DATABASE)
+                .with(JdbcConfiguration.DATABASE, connectionDatabase)
+                .build()));
+    };
 
     /**
      * Obtaining a replication slot may fail if there's a pending transaction. We're retrying to get a slot for 30 min.
