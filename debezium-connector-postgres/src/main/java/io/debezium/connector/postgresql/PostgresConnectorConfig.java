@@ -621,6 +621,16 @@ public class PostgresConnectorConfig extends RelationalDatabaseConnectorConfig {
     public static final Field PORT = RelationalDatabaseConnectorConfig.PORT
             .withDefault(DEFAULT_PORT);
 
+    public static final Field DATABASE_CONNECTION_NAME = Field.create(DATABASE_CONFIG_PREFIX + "connection.dbname")
+            .withDisplayName("Connection database name")
+            .withType(Type.STRING)
+            .withGroup(Field.createGroupEntry(Field.Group.CONNECTION_ADVANCED, 2))
+            .withWidth(Width.MEDIUM)
+            .withImportance(Importance.LOW)
+            .withDescription("Database name sent when connecting, for example a pg-proxy logical_replication alias. '"
+                    + DATABASE_NAME.name() + "' stays the physical database used for slot lookups and source.db. "
+                    + "Defaults to the value of '" + DATABASE_NAME.name() + "'.");
+
     public static final Field PLUGIN_NAME = Field.create("plugin.name")
             .withDisplayName("Plugin")
             .withGroup(Field.createGroupEntry(Field.Group.CONNECTION_ADVANCED_REPLICATION, 0))
@@ -1252,6 +1262,7 @@ public class PostgresConnectorConfig extends RelationalDatabaseConnectorConfig {
                     PASSWORD,
                     DATABASE_NAME,
                     QUERY_TIMEOUT_MS,
+                    DATABASE_CONNECTION_NAME,
                     PLUGIN_NAME,
                     SLOT_NAME,
                     PUBLICATION_NAME,
