@@ -10,6 +10,11 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import io.debezium.relational.Column;
 import io.debezium.relational.Table;
@@ -18,6 +23,10 @@ import io.debezium.relational.Table;
  * Utility class for mapping columns to various data structures from {@link Table} and {@link ResultSet}.
  */
 public class ColumnUtils {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ColumnUtils.class);
+
+    private static final Set<String> REPORTED_UNKNOWN_COLUMNS = ConcurrentHashMap.newKeySet();
 
     public static MappedColumns toMap(Table table) {
         Map<String, Column> sourceTableColumns = new HashMap<>();
@@ -30,6 +39,15 @@ public class ColumnUtils {
     }
 
     public static ColumnArray toArray(ResultSet resultSet, Table table) throws SQLException {
+        return toArray(resultSet, table, false);
+    }
+
+    /**
+     * @param skipUnknownColumns when {@code true}, result set columns missing from the table model (e.g. generated
+     *            columns the connector does not model) are skipped instead of failing; their entry in the returned
+     *            array is {@code null}
+     */
+    public static ColumnArray toArray(ResultSet resultSet, Table table, boolean skipUnknownColumns) throws SQLException {
         ResultSetMetaData metaData = resultSet.getMetaData();
 
         Column[] columns = new Column[metaData.getColumnCount()];
@@ -37,6 +55,13 @@ public class ColumnUtils {
         for (int i = 0; i < columns.length; i++) {
             final String columnName = metaData.getColumnName(i + 1);
             columns[i] = table.columnWithName(columnName);
+            if (columns[i] == null && skipUnknownColumns) {
+                if (REPORTED_UNKNOWN_COLUMNS.add(table.id() + "." + columnName)) {
+                    LOGGER.warn("Column '{}' of table '{}' is not part of the table model and is not included in incremental snapshot records",
+                            columnName, table.id());
+                }
+                continue;
+            }
             if (columns[i] == null) {
                 // This situation can happen when SQL Server and Db2 schema is changed before
                 // an incremental snapshot is started and no event with the new schema has been
