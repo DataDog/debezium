@@ -1613,6 +1613,9 @@ public class JdbcConnection implements AutoCloseable {
     public Object[] rowToArray(Table table, ResultSet rs, ColumnUtils.ColumnArray columnArray) throws SQLException {
         final Object[] row = new Object[columnArray.getGreatestColumnPosition()];
         for (int i = 0; i < columnArray.getColumns().length; i++) {
+            if (columnArray.getColumns()[i] == null) {
+                continue;
+            }
             row[columnArray.getColumns()[i].position() - 1] = getColumnValue(rs, i + 1,
                     columnArray.getColumns()[i], table);
         }

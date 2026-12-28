@@ -37,6 +37,7 @@ public class PostgresSignalBasedIncrementalSnapshotChangeEventSource
 
     private final PostgresConnection jdbcConnection;
     private final PostgresSchema schema;
+    private final boolean skipUnknownColumns;
 
     public PostgresSignalBasedIncrementalSnapshotChangeEventSource(RelationalDatabaseConnectorConfig config,
                                                                    JdbcConnection jdbcConnection,
@@ -49,6 +50,8 @@ public class PostgresSignalBasedIncrementalSnapshotChangeEventSource
         super(config, jdbcConnection, dispatcher, databaseSchema, clock, progressListener, dataChangeEventListener, notificationService);
         this.jdbcConnection = (PostgresConnection) jdbcConnection;
         this.schema = (PostgresSchema) databaseSchema;
+        // pgoutput does not send generated columns, so they are not modelled but a SELECT * still returns them
+        this.skipUnknownColumns = ((PostgresConnectorConfig) config).plugin() == PostgresConnectorConfig.LogicalDecoder.PGOUTPUT;
     }
 
     @Override
@@ -56,5 +59,10 @@ public class PostgresSignalBasedIncrementalSnapshotChangeEventSource
         LOGGER.debug("Refreshing table '{}' schema for incremental snapshot.", table.id());
         schema.refreshFromIncrementalSnapshot(jdbcConnection, table.id());
         return schema.tableFor(table.id());
+    }
+
+    @Override
+    protected boolean skipUnknownSnapshotColumns() {
+        return skipUnknownColumns;
     }
 }

@@ -16,6 +16,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -75,6 +76,11 @@ public abstract class AbstractIncrementalSnapshotChangeEventSource<P extends Par
     private long totalRowsScanned = 0;
 
     private Table currentTable;
+    private Table alignedFrom;
+    private Table alignedTo;
+    private boolean alignmentIdentity;
+    private int[] alignmentMapping;
+    private int alignmentSize;
 
     protected EventDispatcher<P, T> dispatcher;
     protected IncrementalSnapshotContext<T> context = null;
@@ -177,8 +183,59 @@ public abstract class AbstractIncrementalSnapshotChangeEventSource<P extends Par
         context.sendEvent(keyFromRow(row));
         offsetContext.event(context.currentDataCollectionId().getId(), clock.currentTimeAsInstant());
         dispatcher.dispatchSnapshotEvent(partition, context.currentDataCollectionId().getId(),
-                getChangeRecordEmitter(partition, context.currentDataCollectionId().getId(), offsetContext, row),
+                getChangeRecordEmitter(partition, context.currentDataCollectionId().getId(), offsetContext, alignRowToCurrentSchema(row)),
                 dispatcher.getIncrementalSnapshotChangeEventReceiver(dataListener));
+    }
+
+    /**
+     * Whether result set columns that are not part of the table model are skipped rather than failing the snapshot.
+     */
+    protected boolean skipUnknownSnapshotColumns() {
+        return false;
+    }
+
+    /**
+     * Rows are read using the column positions of the table model current at read time, but they are emitted
+     * later using the schema current at emission time. The two can differ, e.g. when a connector refreshes the
+     * table schema for the snapshot (PostgreSQL drops generated columns) and the streaming side then rebuilds
+     * it from a relation message. This maps the row by column name onto the layout of the schema in use now.
+     */
+    private Object[] alignRowToCurrentSchema(Object[] row) {
+        final Table readTable = currentTable;
+        final Table target = databaseSchema.tableFor((TableId) context.currentDataCollectionId().getId());
+        if (readTable == null || target == null || target == readTable) {
+            return row;
+        }
+        if (alignedFrom != readTable || alignedTo != target) {
+            final int[] mapping = new int[readTable.columns().stream().mapToInt(Column::position).max().orElse(0)];
+            Arrays.fill(mapping, -1);
+            boolean identity = true;
+            int size = 0;
+            for (Column column : readTable.columns()) {
+                final Column targetColumn = target.columnWithName(column.name());
+                if (targetColumn != null) {
+                    mapping[column.position() - 1] = targetColumn.position() - 1;
+                    size = Math.max(size, targetColumn.position());
+                }
+                identity &= targetColumn != null && targetColumn.position() == column.position();
+            }
+            identity &= readTable.columns().size() == target.columns().size();
+            alignedFrom = readTable;
+            alignedTo = target;
+            alignmentIdentity = identity;
+            alignmentMapping = mapping;
+            alignmentSize = Math.max(size, target.columns().stream().mapToInt(Column::position).max().orElse(0));
+        }
+        if (alignmentIdentity) {
+            return row;
+        }
+        final Object[] aligned = new Object[alignmentSize];
+        for (int i = 0; i < alignmentMapping.length && i < row.length; i++) {
+            if (alignmentMapping[i] >= 0) {
+                aligned[alignmentMapping[i]] = row[i];
+            }
+        }
+        return aligned;
     }
 
     /**
@@ -279,7 +336,7 @@ public abstract class AbstractIncrementalSnapshotChangeEventSource<P extends Par
                                         return null;
                                     }
                                     return keyFromRow(jdbcConnection.rowToArray(currentTable, rs,
-                                            ColumnUtils.toArray(rs, currentTable)));
+                                            ColumnUtils.toArray(rs, currentTable, skipUnknownSnapshotColumns())));
                                 });
                         context.maximumKey(maximumKey);
                     }
@@ -560,7 +617,7 @@ public abstract class AbstractIncrementalSnapshotChangeEventSource<P extends Par
             if (checkSchemaChanges(rs)) {
                 return false;
             }
-            final ColumnUtils.ColumnArray columnArray = ColumnUtils.toArray(rs, currentTable);
+            final ColumnUtils.ColumnArray columnArray = ColumnUtils.toArray(rs, currentTable, skipUnknownSnapshotColumns());
             long rows = 0;
             Timer logTimer = getTableScanLogTimer();
 

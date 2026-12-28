@@ -15,6 +15,9 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.apache.kafka.connect.data.Struct;
@@ -509,6 +512,173 @@ public class IncrementalSnapshotIT extends AbstractIncrementalSnapshotTest<Postg
         final var data = records.recordsForTopic(topicName);
         assertThat(data).hasSize(1);
         assertThat(data.get(0).valueSchema().field("gencol")).isNull();
+    }
+
+    @Test
+    @FixFor("DBZ-2020")
+    @SkipWhenDecoderPluginNameIsNot(value = DecoderPluginName.PGOUTPUT, reason = "Only pgoutput ignores generated columns")
+    public void incrementalSnapshotWithGeneratedColumnWithoutExcludeList() throws Exception {
+
+        // Create table with generated column (no column.exclude.list configured)
+        final String setupTable = "CREATE TABLE s1.data_generated ("
+                + "pk SERIAL PRIMARY KEY, "
+                + "generated_col INT GENERATED ALWAYS AS (pk % 2) STORED, "
+                + "field1 TEXT, "
+                + "field2 TEXT);";
+        TestHelper.execute(setupTable);
+
+        // Insert test data
+        try (JdbcConnection connection = databaseConnection()) {
+            connection.setAutoCommit(false);
+            for (int i = 0; i < ROW_COUNT; i++) {
+                connection.executeWithoutCommitting(
+                        String.format("INSERT INTO s1.data_generated (field1, field2) VALUES ('%s', '%s')", i, i));
+            }
+            connection.commit();
+        }
+
+        // Start connector without column.exclude.list
+        startConnector(x -> x
+                .with(PostgresConnectorConfig.TABLE_INCLUDE_LIST, "s1.data_generated"));
+        waitForConnectorToStart();
+
+        // Trigger incremental snapshot
+        sendAdHocSnapshotSignal("s1.data_generated");
+
+        // Verify the incremental snapshot completes successfully
+        final var topicName = "test_server.s1.data_generated";
+        final Map<Integer, Integer> dbChanges = consumeMixedWithIncrementalSnapshot(
+                ROW_COUNT,
+                x -> true,
+                k -> k.getInt32("pk"),
+                record -> ((Struct) record.value()).getStruct("after").getInt32("pk"),
+                topicName,
+                null);
+
+        assertThat(dbChanges).hasSize(ROW_COUNT);
+    }
+
+    @Test
+    @FixFor("DBZ-2020")
+    @SkipWhenDecoderPluginNameIsNot(value = DecoderPluginName.PGOUTPUT, reason = "Only pgoutput ignores generated columns")
+    public void incrementalSnapshotWithGeneratedColumnAndRestart() throws Exception {
+
+        // Generated column in the middle, so that the columns after it are the ones whose positions matter
+        TestHelper.execute("CREATE TABLE s1.data_generated_restart ("
+                + "pk SERIAL PRIMARY KEY, "
+                + "generated_col INT GENERATED ALWAYS AS (pk % 2) STORED, "
+                + "field1 TEXT, "
+                + "field2 TEXT);");
+
+        try (JdbcConnection connection = databaseConnection()) {
+            connection.setAutoCommit(false);
+            for (int i = 0; i < ROW_COUNT; i++) {
+                connection.executeWithoutCommitting(
+                        String.format("INSERT INTO s1.data_generated_restart (field1, field2) VALUES ('%s', '%s')", i, i));
+            }
+            connection.commit();
+        }
+
+        final Function<Configuration.Builder, Configuration.Builder> customConfig = x -> x
+                .with(PostgresConnectorConfig.TABLE_INCLUDE_LIST, "s1.data_generated_restart")
+                .with(CommonConnectorConfig.INCREMENTAL_SNAPSHOT_CHUNK_SIZE, 10);
+        final Configuration config = customConfig.apply(config()).build();
+        startConnector(customConfig);
+        waitForConnectorToStart();
+
+        sendAdHocSnapshotSignal("s1.data_generated_restart");
+
+        // Restart the connector in the middle of the incremental snapshot so the resumed snapshot runs on a freshly loaded schema
+        final AtomicInteger recordCounter = new AtomicInteger();
+        final AtomicBoolean restarted = new AtomicBoolean();
+        final Map<Integer, Integer> dbChanges = consumeMixedWithIncrementalSnapshot(
+                ROW_COUNT + 1,
+                x -> true,
+                k -> k.getInt32("pk"),
+                // field2 is after the generated column: it must hold the right value in every snapshot record
+                record -> Integer.valueOf(((Struct) record.value()).getStruct("after").getString("field2")),
+                "test_server.s1.data_generated_restart",
+                records -> {
+                    if (recordCounter.addAndGet(records.size()) > 50 && !restarted.get()) {
+                        stopConnector();
+                        assertConnectorNotRunning();
+                        start(connectorClass(), config);
+                        waitForConnectorToStart();
+                        // a change on the table after the restart makes the decoder rebuild the table schema from a relation message
+                        TestHelper.execute(String.format("INSERT INTO s1.data_generated_restart (field1, field2) VALUES ('%s', '%s')", ROW_COUNT, ROW_COUNT));
+                        restarted.set(true);
+                    }
+                });
+
+        assertThat(restarted.get()).isTrue();
+        for (int i = 0; i <= ROW_COUNT; i++) {
+            assertThat(dbChanges).contains(entry(i + 1, i));
+        }
+    }
+
+    @Test
+    @FixFor("DBZ-2020")
+    @SkipWhenDecoderPluginNameIsNot(value = DecoderPluginName.PGOUTPUT, reason = "Only pgoutput ignores generated columns")
+    public void incrementalSnapshotWithGeneratedColumnsOnWideTableAndRestart() throws Exception {
+
+        // Wide table with a dropped column, a composite key, columns without a converter and several generated columns
+        TestHelper.execute("CREATE TABLE s1.wide_generated ("
+                + "group_id uuid NOT NULL, item_id uuid NOT NULL, kind text NOT NULL, "
+                + "ts_start timestamptz, ts_end timestamptz, ts_created timestamptz DEFAULT now(), "
+                + "int_col int DEFAULT 0, status_col varchar(255) DEFAULT 'NEW', num_col bigint DEFAULT 0, "
+                + "range_1 tstzmultirange DEFAULT tstzmultirange(), range_2 tstzmultirange DEFAULT tstzmultirange(), "
+                + "range_3 tstzmultirange DEFAULT tstzmultirange(), range_4 tstzmultirange DEFAULT tstzmultirange(), "
+                + "range_5 tstzmultirange DEFAULT tstzmultirange(), dropped_col int, ts_updated timestamptz, "
+                + "gen_a uuid GENERATED ALWAYS AS (CASE WHEN (kind = 'a'::text) THEN item_id ELSE NULL::uuid END) STORED, "
+                + "gen_b uuid GENERATED ALWAYS AS (CASE WHEN (kind = 'b'::text) THEN item_id ELSE NULL::uuid END) STORED, "
+                + "gen_c uuid GENERATED ALWAYS AS (CASE WHEN (kind = 'c'::text) THEN item_id ELSE NULL::uuid END) STORED, "
+                + "range_6 tstzmultirange DEFAULT tstzmultirange(), text_col text, json_col jsonb, "
+                + "range_7 tstzmultirange DEFAULT tstzmultirange(), range_8 tstzmultirange DEFAULT tstzmultirange(), "
+                + "range_9 tstzmultirange DEFAULT tstzmultirange(), json_col2 jsonb DEFAULT '{}'::jsonb, "
+                + "bin_col bytea, last_col text, PRIMARY KEY (group_id, item_id));"
+                + "ALTER TABLE s1.wide_generated DROP COLUMN dropped_col;");
+
+        final String insert = "INSERT INTO s1.wide_generated (group_id, item_id, kind, last_col) "
+                + "SELECT gen_random_uuid(), ('00000000-0000-0000-0000-' || lpad(g::text, 12, '0'))::uuid, "
+                + "CASE WHEN g %% 3 = 0 THEN 'a' WHEN g %% 3 = 1 THEN 'b' ELSE 'c' END, (g - 1)::text "
+                + "FROM generate_series(1, %d) g";
+        TestHelper.execute(String.format(insert, ROW_COUNT));
+
+        final Function<Configuration.Builder, Configuration.Builder> customConfig = x -> x
+                .with(PostgresConnectorConfig.TABLE_INCLUDE_LIST, "s1.wide_generated")
+                .with(CommonConnectorConfig.INCREMENTAL_SNAPSHOT_CHUNK_SIZE, 10);
+        final Configuration config = customConfig.apply(config()).build();
+        startConnector(customConfig);
+        waitForConnectorToStart();
+
+        sendAdHocSnapshotSignal("s1.wide_generated");
+
+        final AtomicInteger recordCounter = new AtomicInteger();
+        final AtomicBoolean restarted = new AtomicBoolean();
+        final Map<Integer, Integer> dbChanges = consumeMixedWithIncrementalSnapshot(
+                ROW_COUNT + 1,
+                x -> true,
+                k -> Integer.valueOf(k.getString("item_id").substring(24)),
+                // last_col is the last column, after the generated ones
+                record -> Integer.valueOf(((Struct) record.value()).getStruct("after").getString("last_col")),
+                "test_server.s1.wide_generated",
+                records -> {
+                    if (recordCounter.addAndGet(records.size()) > 50 && !restarted.get()) {
+                        stopConnector();
+                        assertConnectorNotRunning();
+                        start(connectorClass(), config);
+                        waitForConnectorToStart();
+                        TestHelper.execute(String.format(
+                                "INSERT INTO s1.wide_generated (group_id, item_id, kind, last_col) VALUES (gen_random_uuid(), '00000000-0000-0000-0000-%012d', 'b', '%d')",
+                                ROW_COUNT + 1, ROW_COUNT));
+                        restarted.set(true);
+                    }
+                });
+
+        assertThat(restarted.get()).isTrue();
+        for (int i = 0; i <= ROW_COUNT; i++) {
+            assertThat(dbChanges).contains(entry(i + 1, i));
+        }
     }
 
     protected void populate4PkTable() throws SQLException {
